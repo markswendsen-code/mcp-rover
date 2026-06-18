@@ -360,9 +360,44 @@ export class RoverBrowser {
       }
     }
 
+    // Attempt to actually submit the booking request.
+    const submitBtn = page.locator(
+      'button[type="submit"], button:has-text("Send Request"), button:has-text("Send booking"), button:has-text("Request booking")'
+    ).first();
+    if (await submitBtn.isVisible().catch(() => false)) {
+      await submitBtn.click();
+      await page.waitForLoadState("networkidle").catch(() => {});
+    } else {
+      // No submit control found — nothing was submitted.
+      return {
+        success: false,
+        message: "No booking-request submit button was found. Nothing was submitted; complete the request on Rover.com.",
+      };
+    }
+
+    // Look for a real confirmation of the submitted request.
+    const confirmText = await page.evaluate(() => {
+      const el = document.querySelector(
+        '[class*="confirmation"], [class*="success"], [data-testid*="confirmation"]'
+      );
+      return el?.textContent?.trim() || "";
+    });
+    const urlBookingId = (() => {
+      const m = page.url().match(/bookings?\/([A-Za-z0-9_-]+)/);
+      return m ? m[1] : undefined;
+    })();
+
+    if (confirmText || urlBookingId) {
+      return {
+        success: true,
+        bookingId: urlBookingId,
+        message: confirmText || "Booking request submitted.",
+      };
+    }
+
     return {
-      success: true,
-      message: "Booking request initiated. Please complete on Rover.com.",
+      success: false,
+      message: "Booking request could not be verified — no confirmation appeared. It may not have been submitted; verify on Rover.com.",
     };
   }
 

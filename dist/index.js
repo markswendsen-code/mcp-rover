@@ -94,10 +94,14 @@ const tools = [
     },
     {
         name: "request_booking",
-        description: "Send a booking request to a sitter. Requires being logged in.",
+        description: "Send a booking request to a sitter. This commits the user to a booking request. Requires confirm=true to execute; otherwise returns a preview. Requires being logged in.",
         inputSchema: {
             type: "object",
             properties: {
+                confirm: {
+                    type: "boolean",
+                    description: "Must be true to actually send the booking request. Default false returns a preview only.",
+                },
                 sitterId: {
                     type: "string",
                     description: "Sitter's Rover username/ID or profile URL",
@@ -139,10 +143,14 @@ const tools = [
     },
     {
         name: "message_sitter",
-        description: "Send a message to a sitter on Rover. Requires being logged in.",
+        description: "Send a message to a sitter on Rover. This sends an irreversible message. Requires confirm=true to execute; otherwise returns a preview. Requires being logged in.",
         inputSchema: {
             type: "object",
             properties: {
+                confirm: {
+                    type: "boolean",
+                    description: "Must be true to actually send the message. Default false returns a preview only.",
+                },
                 sitterId: {
                     type: "string",
                     description: "Sitter's Rover username/ID or profile URL",
@@ -244,10 +252,14 @@ const tools = [
     },
     {
         name: "leave_review",
-        description: "Leave a review for a sitter after a completed service. Requires being logged in.",
+        description: "Leave a review for a sitter after a completed service. This posts a public, irreversible review. Requires confirm=true to execute; otherwise returns a preview. Requires being logged in.",
         inputSchema: {
             type: "object",
             properties: {
+                confirm: {
+                    type: "boolean",
+                    description: "Must be true to actually submit the review. Default false returns a preview only.",
+                },
                 bookingId: {
                     type: "string",
                     description: "The booking ID for the completed service",
@@ -296,6 +308,7 @@ const SearchServicesSchema = zod_1.z.object({
     location: zod_1.z.string().min(1),
 });
 const RequestBookingSchema = zod_1.z.object({
+    confirm: zod_1.z.boolean().optional(),
     sitterId: zod_1.z.string().min(1),
     serviceType: zod_1.z.enum(["boarding", "house_sitting", "drop_in", "doggy_day_care", "dog_walking"]),
     startDate: zod_1.z.string().min(1),
@@ -304,6 +317,7 @@ const RequestBookingSchema = zod_1.z.object({
     message: zod_1.z.string().optional(),
 });
 const MessageSitterSchema = zod_1.z.object({
+    confirm: zod_1.z.boolean().optional(),
     sitterId: zod_1.z.string().min(1),
     message: zod_1.z.string().min(1),
 });
@@ -335,6 +349,7 @@ const UpdatePetSchema = zod_1.z.object({
     spayedNeutered: zod_1.z.boolean().optional(),
 });
 const LeaveReviewSchema = zod_1.z.object({
+    confirm: zod_1.z.boolean().optional(),
     bookingId: zod_1.z.string().min(1),
     rating: zod_1.z.number().min(1).max(5),
     reviewText: zod_1.z.string().min(1),
@@ -342,9 +357,27 @@ const LeaveReviewSchema = zod_1.z.object({
 // ── Server setup ──────────────────────────────────────────────────────────────
 const server = new index_js_1.Server({ name: "@striderlabs/mcp-rover", version: "1.0.0" }, { capabilities: { tools: {} } });
 server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({ tools }));
+// Action tools that book/communicate/post on the user's behalf.
+// Preview must short-circuit BEFORE any browser launch.
+const GATED_ACTIONS = new Set(["request_booking", "message_sitter", "leave_review"]);
 server.setRequestHandler(types_js_1.CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     try {
+        if (GATED_ACTIONS.has(name) && args?.confirm !== true) {
+            const a = (args ?? {});
+            const previews = {
+                preview: true,
+                action: name,
+                message: "Preview only. No booking/message/review was submitted. Re-call with confirm=true to proceed.",
+            };
+            if (name === "request_booking")
+                previews.would_request = { sitterId: a.sitterId, serviceType: a.serviceType, startDate: a.startDate, endDate: a.endDate, petIds: a.petIds };
+            else if (name === "message_sitter")
+                previews.would_message = { sitterId: a.sitterId, message: a.message };
+            else if (name === "leave_review")
+                previews.would_review = { bookingId: a.bookingId, rating: a.rating, reviewText: a.reviewText };
+            return { content: [{ type: "text", text: JSON.stringify(previews, null, 2) }] };
+        }
         await ensureBrowser();
         switch (name) {
             case "login": {
